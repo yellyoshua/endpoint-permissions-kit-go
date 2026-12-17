@@ -1,0 +1,13 @@
+# test and coverage output
+*.test
+*.out
+coverage
+
+# environment
+.env
+.env.*
+
+# editors and OS
+.idea
+.vscode
+.DS_Store

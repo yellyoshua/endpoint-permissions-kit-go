@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-17
+
+First release of the Go library, package `pkit` (`github.com/yellyoshua/endpoint-permissions-kit-go/pkit`). It carries the behavior of the TypeScript `endpoint-permissions-kit` 0.5.0 with a Go API.
+
+### Added
+
+- `pkit.New(pkit.Config{Cropper, ReservedFields})` creates a `*pkit.Kit`. There is no global state: two kits never share roles, modules or permissions.
+- Role handles: `Kit.Role(name)` declares a role and returns its `*pkit.Role`; calling it again returns the same handle. Registration and `ForRole` take handles, so an undeclared role cannot be registered; a handle of another kit, a nil handle or an invalid role name records `INVALID_DEFINITION`. There is no implicit role.
+- Chained builders cached by key: `Kit.Module(segment)`, `ModuleBuilder.Module`, `ModuleBuilder.Name`, `NameBuilder.Role`, `NameBuilder.GrantTo`. Calling a builder twice with the same key returns the same object.
+- `RoleBuilder.RegisterActions(pkit.Actions{...})` per `(role, module, name)` for the methods `pkit.Find`, `pkit.Update`, `pkit.Create` and `pkit.Remove`, each with `Enabled` and `Fields`. A nil `Actions` or `Grants`, or an unknown method, records `INVALID_DEFINITION`, and a registration with one invalid method registers nothing.
+- Fields: `pkit.Fields(paths...)` and `pkit.AllFields`. Literal nested paths (`"unicorn.name"`) and per-segment wildcards (`"unicorn.*"`), never in the first segment. A literal path is the exact leaf, never a prefix. Slice elements share the path of their slice at every depth, so `treasures[0].id` is compared as `treasures.id`. An index, an empty segment, a leading wildcard, `*` inside a list or a duplicate path records `INVALID_DEFINITION`.
+- Reserved fields: `Config.ReservedFields` lists paths allowed by every permission with a field list, on every method, in both modes and for grants too.
+- One-hop grants: `GrantTo(permissionID).RegisterActions(pkit.Grants{...})` gives holders of the source permission the listed fields on the target. A grant is always enabled and always lists its fields. Direct assignments take precedence over grants; when no name of the module is assigned, the fields of every applicable grant are unioned. Access received through a grant never activates another grant.
+- Grant-only names: a name can have grants and no `RegisterActions` for any role. It is reachable through its grant sources and is never assignable.
+- `ModuleBuilder.AssignToAllUsers()`: the builder of the reserved name `required`. Every user whose role registers actions on it holds `[role]::[module]::required` without storing it. A stored name of the same module replaces it for that user; otherwise it counts as a direct assignment, takes precedence over grants and can activate grants. `Name("required")` records `INVALID_DEFINITION`.
+- Hooks at module, name and role scope: `Hook(method, func(ctx context.Context, req pkit.HookRequest) error)`. They run after the permission and field checks, in order module, name, role, and receive the request `Data` (cropped when the cropper is on), the caller's `Scope` and the stored `Permissions`. Every hook runs; their failures are joined with `errors.Join`, each as a `HOOK_ERROR` that wraps the hook's error.
+- `Kit.Validate(ctx, pkit.Request{Action, Method, Role, Permissions, Data, Scope})` returns the allowed data or an error. The request carries the role, the module and the method; the permission name comes from the assignment under `role::module::`, or from the only name of that module the user's grants reach. `Request.Scope` carries what hooks need about the caller (the logged-in user, the tenant). A nil `Data` or `Scope` reads as empty.
+- Deny or crop: with `Cropper: false`, any path of `Data` outside the permission fails with `PROPERTIES_NOT_ALLOWED` and `Error.Fields` lists the index-free paths. With `Cropper: true`, the allowed leaves are copied out, slices are compacted and the containers the crop emptied are pruned; containers that arrived empty and are allowed stay. The `Data` passed in is never mutated. `Data` deeper than 1000 levels, or cyclic while cropping, fails with `VALIDATION_ERROR`.
+- Errors: every error is a `*pkit.Error` with `Code`, `Message`, `Fields` and the wrapped cause, compared with `errors.Is` against the sentinels `ErrRoleNotDeclared`, `ErrDuplicateRegistration`, `ErrInvalidDefinition`, `ErrInvalidInput`, `ErrUnknownRole`, `ErrUnknownAction`, `ErrUnknownPermission`, `ErrAmbiguousPermission`, `ErrPermissionRoleMismatch`, `ErrPermissionNotAssigned`, `ErrMethodDisabled`, `ErrPropertiesNotAllowed`, `ErrHookFailed` and `ErrValidation`.
+- `AMBIGUOUS_PERMISSION` when the user holds two names of the same `role::module`, or when their grants reach two names of the requested module: the library denies instead of choosing a variant.
+- A stored `[role]::[module]::required` row, or the identifier of a grant-only name, fails with `UNKNOWN_PERMISSION`.
+- Registration never panics: errors are recorded on the kit. `Kit.Check()` returns them together with the cross-checks that need every registration loaded (grant source with no registered actions, name without actions or grants, grant of a method no role declares, role hook without a path, module with hooks but no name). The cross-checks run lazily on the first `Check`, `Validate` or view after the last registration; `Validate` returns them as `VALIDATION_ERROR` wrapping the `INVALID_DEFINITION` errors.
+- Views: `Kit.Named()` lists every assignable identifier with its actions; `Kit.ForUser(role, permissions)` lists only the identifiers the user has stored, with a `MethodAccess` per identifier; `Kit.ForRole(role)` returns the permissions registered for a role as a `RoleTree` of modules and actions in registration order, with the same JSON shape as before (`name`, `identifier`, `actions`, `modules`, `resourceName`). `required` names and grant-only names are left out of every view; `ForUser` and `ForRole` check the identity like `Validate`.
+- `pkit.Permissions(ids...)` builds the stored identifiers of a user; `PermissionSet` and `FieldSet` expose `All`, `Len` and, for permissions, `Has`.
+- Concurrency: `Validate` and the views read an immutable snapshot of the registry, rebuilt after the next registration. A `*pkit.Kit` is safe for concurrent use, including registering while requests are validated.
+
+[0.1.0]: https://github.com/yellyoshua/endpoint-permissions-kit-go/releases/tag/v0.1.0

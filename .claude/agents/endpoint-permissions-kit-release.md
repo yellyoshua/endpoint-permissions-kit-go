@@ -1,0 +1,1 @@
+../../.agents/agents/endpoint-permissions-kit-release.md
